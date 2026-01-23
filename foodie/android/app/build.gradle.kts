@@ -25,6 +25,8 @@ dependencies {
 
   // https://firebase.google.com/docs/android/setup#available-libraries
 
+  implementation("com.google.android.libraries.places:places:4.3.1")
+  implementation("com.google.android.material:material:1.12.0")
 }
 
 
@@ -47,7 +49,7 @@ android {
         applicationId = "com.example.foodie"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(23, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
