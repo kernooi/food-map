@@ -10,11 +10,6 @@ class AuthGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = AuthService();
-    const debugSkipLogin = true;
-
-    if (debugSkipLogin) {
-      return const Dashboard();
-    }
 
     return StreamBuilder<User?>(
       stream: auth.authStateChanges(),

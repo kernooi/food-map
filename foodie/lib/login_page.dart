@@ -36,6 +36,9 @@ class _LoginPageState extends State<LoginPage> {
       } else {
         await _auth.signInWithEmail(email, pass);
       }
+      if (mounted) {
+        Navigator.of(context).maybePop();
+      }
     } catch (e) {
       setState(() => error = e.toString());
     } finally {
@@ -47,6 +50,9 @@ class _LoginPageState extends State<LoginPage> {
     setState(() { loading = true; error = null; });
     try {
       await _auth.signInWithGoogle();
+      if (mounted) {
+        Navigator.of(context).maybePop();
+      }
     } catch (e) {
       setState(() => error = e.toString());
     } finally {

@@ -1,73 +1,72 @@
 import 'package:flutter/material.dart';
-import 'auth_service.dart';
 
 class Dashboard extends StatelessWidget {
-  const Dashboard({super.key});
+  const Dashboard({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
-    final auth = AuthService();
+    final content = ListView(
+      padding: const EdgeInsets.all(20),
+      children: const [
+        Text(
+          "What are you craving?",
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+        ),
+        SizedBox(height: 8),
+        _SearchField(),
+        SizedBox(height: 20),
+        Text(
+          "Popular near you",
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        ),
+        SizedBox(height: 12),
+        _FoodCard(
+          title: "Sunny Noodles",
+          subtitle: "Ramen - 0.8 mi",
+          rating: "4.7",
+        ),
+        _FoodCard(
+          title: "Citrus & Spice",
+          subtitle: "Tacos - 1.2 mi",
+          rating: "4.6",
+        ),
+        _FoodCard(
+          title: "Midnight Bakes",
+          subtitle: "Dessert - 2.1 mi",
+          rating: "4.8",
+        ),
+      ],
+    );
+
+    if (embedded) {
+      return content;
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text("Foodie Dashboard"),
-        actions: [
-          IconButton(
-            tooltip: "Log out",
-            icon: const Icon(Icons.logout),
-            onPressed: () => auth.signOut(),
-          ),
-        ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              "What are you craving?",
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              decoration: InputDecoration(
-                hintText: "Search tacos, sushi, dessert...",
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: const Color(0xFFF7F7F7),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              "Popular near you",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: ListView(
-                children: const [
-                  _FoodCard(
-                    title: "Sunny Noodles",
-                    subtitle: "Ramen · 0.8 mi",
-                    rating: "4.7",
-                  ),
-                  _FoodCard(
-                    title: "Citrus & Spice",
-                    subtitle: "Tacos · 1.2 mi",
-                    rating: "4.6",
-                  ),
-                  _FoodCard(
-                    title: "Midnight Bakes",
-                    subtitle: "Dessert · 2.1 mi",
-                    rating: "4.8",
-                  ),
-                ],
-              ),
-            ),
-          ],
+      body: content,
+    );
+  }
+}
+
+class _SearchField extends StatelessWidget {
+  const _SearchField();
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      decoration: InputDecoration(
+        hintText: "Search tacos, sushi, dessert...",
+        prefixIcon: const Icon(Icons.search),
+        filled: true,
+        fillColor: const Color(0xFFF7F7F7),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
         ),
       ),
     );
