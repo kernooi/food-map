@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'dashboard.dart';
 import 'profile_tab.dart';
 
@@ -58,37 +60,194 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
-class MapTab extends StatelessWidget {
+class MapTab extends StatefulWidget {
   const MapTab({super.key});
 
   @override
+  State<MapTab> createState() => _MapTabState();
+}
+
+class _MapTabState extends State<MapTab> {
+  static const _initialPosition = CameraPosition(
+    target: LatLng(3.1390, 101.6869),
+    zoom: 13.5,
+  );
+
+  final _searchController = TextEditingController();
+  bool _mapReady = false;
+  bool _mapTimedOut = false;
+  Timer? _timeoutTimer;
+  Key _mapKey = UniqueKey();
+
+  final Set<Marker> _markers = {
+    const Marker(
+      markerId: MarkerId("klcc"),
+      position: LatLng(3.1579, 101.7123),
+      infoWindow: InfoWindow(title: "KLCC", snippet: "City center"),
+    ),
+    const Marker(
+      markerId: MarkerId("bukit_bintang"),
+      position: LatLng(3.1466, 101.7116),
+      infoWindow: InfoWindow(title: "Bukit Bintang", snippet: "Dining & shopping"),
+    ),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _startTimeout();
+  }
+
+  @override
+  void dispose() {
+    _timeoutTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _startTimeout() {
+    _timeoutTimer?.cancel();
+    _timeoutTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted && !_mapReady) {
+        setState(() => _mapTimedOut = true);
+      }
+    });
+  }
+
+  void _retryMap() {
+    setState(() {
+      _mapReady = false;
+      _mapTimedOut = false;
+      _mapKey = UniqueKey();
+    });
+    _startTimeout();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
+    return Stack(
       children: [
-        Container(
-          height: 220,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: const LinearGradient(
-              colors: [Color(0xFFFFE7D6), Color(0xFFFFF3EA)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+        GoogleMap(
+          key: _mapKey,
+          initialCameraPosition: _initialPosition,
+          markers: _markers,
+          myLocationButtonEnabled: false,
+          zoomControlsEnabled: false,
+          mapToolbarEnabled: false,
+          compassEnabled: false,
+          onMapCreated: (_) => setState(() => _mapReady = true),
+        ),
+        if (!_mapReady)
+          const Center(
+            child: CircularProgressIndicator(),
+          ),
+        if (_mapTimedOut)
+          Align(
+            alignment: Alignment.center,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.98),
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      "Map didn't load",
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      "Check API key restrictions, Maps SDK enabled, and emulator has Google Play.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF6B6B6B)),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: _retryMap,
+                        child: const Text("Retry"),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-          child: const Center(
-            child: Icon(Icons.map, size: 64, color: Color(0xFFFF8A5B)),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Material(
+              color: Colors.white.withOpacity(0.95),
+              borderRadius: BorderRadius.circular(18),
+              elevation: 4,
+              shadowColor: Colors.black.withOpacity(0.08),
+              child: TextField(
+                controller: _searchController,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: "Search cuisines or places",
+                  prefixIcon: const Icon(Icons.search, color: Color(0xFF8C8C8C)),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.tune, color: Color(0xFF8C8C8C)),
+                    onPressed: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text("Filters coming soon")),
+                      );
+                    },
+                  ),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                ),
+              ),
+            ),
           ),
         ),
-        const SizedBox(height: 16),
-        const Text(
-          "Explore the food map",
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          "Search neighborhoods, filter cuisines, and see what's popular nearby.",
-          style: TextStyle(color: Color(0xFF6B6B6B)),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.97),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: const [
+                    Icon(Icons.place, color: Color(0xFFFF8A5B)),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        "Tap a pin to see details and directions.",
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );
