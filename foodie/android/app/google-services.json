@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "572023994034",
+    "project_id": "foodie-fd3e8",
+    "storage_bucket": "foodie-fd3e8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:572023994034:android:1d8c013d9a816b6bc8fbab",
+        "android_client_info": {
+          "package_name": "com.example.foodie"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "572023994034-k88l4mobhr56v74udqa4njt5lv8274d7.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.foodie",
+            "certificate_hash": "be4ba03bba4ac375d1bb57b25d18e7da9bf59bed"
+          }
+        },
+        {
+          "client_id": "572023994034-07e1m8pec5m8g0c1u74614j2g8obop1o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKNuPPoSRxU2QDRQlPUOCbp2RynhUBdsY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "572023994034-07e1m8pec5m8g0c1u74614j2g8obop1o.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
