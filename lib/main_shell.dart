@@ -199,6 +199,7 @@ class _MapTabState extends State<MapTab> {
   bool _showCards = false;
   String? _locationError;
   LatLng? _userLatLng;
+  LatLng? _locationMarker;
   List<_NearbyPlace> _places = [];
   _NearbyPlace? _selectedPlace;
   double _cardDragOffset = 0;
@@ -240,20 +241,31 @@ class _MapTabState extends State<MapTab> {
   }
 
   Set<Marker> _buildMarkers() {
-    if (_selectedPlace == null) return <Marker>{};
+    if (_selectedPlace != null) {
+      return {
+        Marker(
+          markerId: MarkerId(_selectedPlace!.id),
+          position: _selectedPlace!.position,
+          infoWindow: InfoWindow(
+            title: _selectedPlace!.name,
+            snippet: _selectedPlace!.subtitle,
+          ),
+        ),
+      };
+    }
+
+    if (_locationMarker == null) return <Marker>{};
+
     return {
       Marker(
-        markerId: MarkerId(_selectedPlace!.id),
-        position: _selectedPlace!.position,
-        infoWindow: InfoWindow(
-          title: _selectedPlace!.name,
-          snippet: _selectedPlace!.subtitle,
-        ),
+        markerId: const MarkerId("selected_location"),
+        position: _locationMarker!,
+        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
       ),
     };
   }
 
-  Future<void> _requestLocation() async {
+  Future<void> _requestLocation({bool setMarker = false}) async {
     setState(() {
       _requestingLocation = true;
       _locationError = null;
@@ -296,21 +308,32 @@ class _MapTabState extends State<MapTab> {
       _requestingLocation = false;
       _locationEnabled = true;
     });
-    await _updateUserLocation();
+    await _updateUserLocation(setMarker: setMarker);
   }
 
-  Future<void> _updateUserLocation() async {
+  Future<void> _updateUserLocation({bool setMarker = false}) async {
     try {
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
       );
       final latLng = LatLng(position.latitude, position.longitude);
-      setState(() => _userLatLng = latLng);
+      if (!mounted) return;
+      setState(() {
+        _userLatLng = latLng;
+        if (setMarker || _locationMarker == null) {
+          _locationMarker = latLng;
+          if (setMarker) {
+            _selectedPlace = null;
+          }
+        }
+      });
       _mapController?.animateCamera(
         CameraUpdate.newLatLngZoom(latLng, 14.5),
       );
     } catch (_) {
-      setState(() => _locationError = "Couldn't get current location.");
+      if (mounted) {
+        setState(() => _locationError = "Couldn't get current location.");
+      }
     }
   }
 
@@ -323,7 +346,7 @@ class _MapTabState extends State<MapTab> {
     }
 
     try {
-      final base = _userLatLng ?? _initialPosition.target;
+      final base = _locationMarker ?? _userLatLng ?? _initialPosition.target;
       final results = await _fetchNearbyPlaces(base);
       setState(() {
         _places = results;
@@ -356,6 +379,24 @@ class _MapTabState extends State<MapTab> {
         setState(() => _searchingNearby = false);
       }
     }
+  }
+
+  void _handleMapTap(LatLng position) {
+    setState(() {
+      _locationMarker = position;
+      _selectedPlace = null;
+    });
+  }
+
+  Future<void> _returnToCurrentLocation() async {
+    if (_requestingLocation) return;
+
+    if (!_locationEnabled) {
+      await _requestLocation(setMarker: true);
+      return;
+    }
+
+    await _updateUserLocation(setMarker: true);
   }
 
   void _focusPlace(_NearbyPlace place) {
@@ -487,8 +528,9 @@ class _MapTabState extends State<MapTab> {
           tiltGesturesEnabled: false,
           rotateGesturesEnabled: false,
           markers: _buildMarkers(),
+          onTap: _handleMapTap,
           myLocationEnabled: _locationEnabled,
-          myLocationButtonEnabled: _locationEnabled,
+          myLocationButtonEnabled: false,
           zoomControlsEnabled: false,
           mapToolbarEnabled: false,
           compassEnabled: false,
@@ -593,6 +635,27 @@ class _MapTabState extends State<MapTab> {
                   onPressed: _searchingNearby ? null : _searchNearby,
                   icon: const Icon(Icons.near_me),
                   label: Text(_searchingNearby ? "Searching..." : "Search Nearby"),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomRight,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, cardInset + 64),
+              child: Material(
+                color: Colors.white.withOpacity(0.96),
+                elevation: 4,
+                shadowColor: Colors.black.withOpacity(0.12),
+                shape: const CircleBorder(),
+                child: IconButton(
+                  icon: const Icon(Icons.my_location),
+                  color: const Color(0xFFFF8A5B),
+                  tooltip: "Back to current location",
+                  onPressed: _requestingLocation ? null : _returnToCurrentLocation,
                 ),
               ),
             ),
