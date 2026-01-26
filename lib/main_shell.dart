@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dashboard.dart';
+import 'login_page.dart';
 import 'profile_tab.dart';
 
 class MainShell extends StatefulWidget {
@@ -13,16 +17,102 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
+class SavedPlacesController extends ValueNotifier<List<_NearbyPlace>> {
+  SavedPlacesController() : super(<_NearbyPlace>[]) {
+    _authSub = _auth.authStateChanges().listen((user) {
+      _uid = user?.uid;
+      if (_uid == null) {
+        value = <_NearbyPlace>[];
+      } else {
+        _loadForUser(_uid!);
+      }
+    });
+  }
+
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  StreamSubscription<User?>? _authSub;
+  String? _uid;
+
+  bool get isSignedIn => _uid != null;
+
+  bool contains(_NearbyPlace place) {
+    return value.any((item) => item.id == place.id);
+  }
+
+  void addPlace(_NearbyPlace place) {
+    if (!isSignedIn) return;
+    if (contains(place)) return;
+    value = [...value, place];
+    _persist();
+  }
+
+  void removePlace(_NearbyPlace place) {
+    if (!isSignedIn) return;
+    value = value.where((item) => item.id != place.id).toList();
+    _persist();
+  }
+
+  void togglePlace(_NearbyPlace place) {
+    if (!isSignedIn) return;
+    if (contains(place)) {
+      removePlace(place);
+    } else {
+      addPlace(place);
+    }
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  String _keyForUser(String uid) => "saved_places_$uid";
+
+  Future<void> _loadForUser(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyForUser(uid));
+    if (raw == null || raw.isEmpty) {
+      value = <_NearbyPlace>[];
+      return;
+    }
+
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final places = decoded
+          .map((item) => _NearbyPlace.fromJson(Map<String, dynamic>.from(item as Map)))
+          .toList();
+      value = places;
+    } catch (_) {
+      value = <_NearbyPlace>[];
+    }
+  }
+
+  Future<void> _persist() async {
+    if (_uid == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final payload = value.map((place) => place.toJson()).toList();
+    await prefs.setString(_keyForUser(_uid!), jsonEncode(payload));
+  }
+}
+
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  final SavedPlacesController _savedPlaces = SavedPlacesController();
+
+  @override
+  void dispose() {
+    _savedPlaces.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     const titles = ["Map", "Discover", "Saved", "Profile"];
     final tabs = [
-      const MapTab(),
+      MapTab(savedPlaces: _savedPlaces),
       const Dashboard(embedded: true),
-      const SavedTab(),
+      SavedTab(savedPlaces: _savedPlaces),
       const ProfileTab(),
     ];
 
@@ -63,7 +153,9 @@ class _MainShellState extends State<MainShell> {
 }
 
 class MapTab extends StatefulWidget {
-  const MapTab({super.key});
+  const MapTab({super.key, required this.savedPlaces});
+
+  final SavedPlacesController savedPlaces;
 
   @override
   State<MapTab> createState() => _MapTabState();
@@ -109,6 +201,7 @@ class _MapTabState extends State<MapTab> {
   LatLng? _userLatLng;
   List<_NearbyPlace> _places = [];
   _NearbyPlace? _selectedPlace;
+  double _cardDragOffset = 0;
 
   bool get _cardsVisible => _showCards && _places.isNotEmpty;
   double get _cardStackHeight => 280;
@@ -286,6 +379,7 @@ class _MapTabState extends State<MapTab> {
           child: _PlaceDetailsCard(
             place: place,
             heroTag: _heroTag(place),
+            savedPlaces: widget.savedPlaces,
           ),
         );
       },
@@ -519,15 +613,37 @@ class _MapTabState extends State<MapTab> {
                   duration: const Duration(milliseconds: 220),
                   child: SizedBox(
                     height: _cardStackHeight,
-                    child: _PlaceCardStack(
-                      places: _places,
-                      controller: _pageController,
-                      heroTagBuilder: _heroTag,
-                      onPageChanged: (index) => _focusPlace(_places[index]),
-                      onCardTap: (place) {
-                        _focusPlace(place);
-                        _showPlaceDetails(place);
-                      },
+                    child: Transform.translate(
+                      offset: Offset(0, _cardDragOffset),
+                      child: GestureDetector(
+                        onVerticalDragUpdate: (details) {
+                          if (!_cardsVisible) return;
+                          setState(() {
+                            _cardDragOffset =
+                                (_cardDragOffset + details.delta.dy).clamp(0, 120);
+                          });
+                        },
+                        onVerticalDragEnd: (details) {
+                          if (_cardDragOffset > 70) {
+                            setState(() {
+                              _showCards = false;
+                              _cardDragOffset = 0;
+                            });
+                            return;
+                          }
+                          setState(() => _cardDragOffset = 0);
+                        },
+                        child: _PlaceCardStack(
+                          places: _places,
+                          controller: _pageController,
+                          heroTagBuilder: _heroTag,
+                          onPageChanged: (index) => _focusPlace(_places[index]),
+                          onCardTap: (place) {
+                            _focusPlace(place);
+                            _showPlaceDetails(place);
+                          },
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -712,6 +828,60 @@ class _NearbyPlace {
   final String? phone;
   final List<String> openingHours;
   final LatLng position;
+
+  Map<String, dynamic> toJson() {
+    return {
+      "id": id,
+      "name": name,
+      "subtitle": subtitle,
+      "address": address,
+      "rating": rating,
+      "ratingCount": ratingCount,
+      "priceLevel": priceLevel,
+      "photoUrl": photoUrl,
+      "website": website,
+      "phone": phone,
+      "openingHours": openingHours,
+      "lat": position.latitude,
+      "lng": position.longitude,
+    };
+  }
+
+  static _NearbyPlace fromJson(Map<String, dynamic> json) {
+    final lat = (json["lat"] as num?)?.toDouble() ?? 0;
+    final lng = (json["lng"] as num?)?.toDouble() ?? 0;
+    final opening = (json["openingHours"] as List?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        <String>[];
+
+    int? ratingCount;
+    final ratingCountValue = json["ratingCount"];
+    if (ratingCountValue is num) {
+      ratingCount = ratingCountValue.toInt();
+    }
+
+    int? priceLevel;
+    final priceValue = json["priceLevel"];
+    if (priceValue is num) {
+      priceLevel = priceValue.toInt();
+    }
+
+    return _NearbyPlace(
+      id: json["id"]?.toString() ?? "${lat}_$lng",
+      name: json["name"]?.toString() ?? "Restaurant",
+      subtitle: json["subtitle"]?.toString() ?? "",
+      address: json["address"]?.toString() ?? "",
+      rating: json["rating"]?.toString() ?? "",
+      ratingCount: ratingCount,
+      priceLevel: priceLevel,
+      photoUrl: json["photoUrl"]?.toString(),
+      website: json["website"]?.toString(),
+      phone: json["phone"]?.toString(),
+      openingHours: opening,
+      position: LatLng(lat, lng),
+    );
+  }
 }
 
 class _PlaceCard extends StatelessWidget {
@@ -842,14 +1012,44 @@ class _PlaceCard extends StatelessWidget {
 }
 
 class _PlaceDetailsCard extends StatelessWidget {
-  const _PlaceDetailsCard({required this.place, required this.heroTag});
+  const _PlaceDetailsCard({
+    required this.place,
+    required this.heroTag,
+    required this.savedPlaces,
+  });
 
   final _NearbyPlace place;
   final String heroTag;
+  final SavedPlacesController savedPlaces;
 
   String _priceText() {
     if (place.priceLevel == null || place.priceLevel == 0) return "Price not available";
-    return "Price: " + ("\$" * place.priceLevel!.clamp(1, 4));
+    return "Price: ${"\$" * place.priceLevel!.clamp(1, 4)}";
+  }
+
+  void _showAuthPrompt(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("Sign in required"),
+        content: const Text("Please sign in to save places to your account."),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const LoginPage()),
+              );
+            },
+            child: const Text("Sign in"),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1011,24 +1211,45 @@ class _PlaceDetailsCard extends StatelessWidget {
                       style: const TextStyle(color: Color(0xFF6B6B6B)),
                     ),
                     const SizedBox(height: 18),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: () {},
-                            icon: const Icon(Icons.directions),
-                            label: const Text("Directions"),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {},
-                            icon: const Icon(Icons.bookmark_border),
-                            label: const Text("Save"),
-                          ),
-                        ),
-                      ],
+                    ValueListenableBuilder<List<_NearbyPlace>>(
+                      valueListenable: savedPlaces,
+                      builder: (context, saved, _) {
+                        final isSaved = savedPlaces.contains(place);
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () {},
+                                icon: const Icon(Icons.directions),
+                                label: const Text("Directions"),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  if (!savedPlaces.isSignedIn) {
+                                    _showAuthPrompt(context);
+                                    return;
+                                  }
+                                  savedPlaces.togglePlace(place);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        isSaved ? "Removed from saved" : "Saved place",
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: Icon(
+                                  isSaved ? Icons.bookmark : Icons.bookmark_border,
+                                ),
+                                label: Text(isSaved ? "Saved" : "Save"),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1042,45 +1263,126 @@ class _PlaceDetailsCard extends StatelessWidget {
 }
 
 class SavedTab extends StatelessWidget {
-  const SavedTab({super.key});
+  const SavedTab({super.key, required this.savedPlaces});
+
+  final SavedPlacesController savedPlaces;
+
+  void _showPlaceDetails(BuildContext context, _NearbyPlace place) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: "Place details",
+      barrierColor: Colors.black.withOpacity(0.25),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (context, animation, secondaryAnimation) {
+        return Center(
+          child: _PlaceDetailsCard(
+            place: place,
+            heroTag: "place_${place.id}",
+            savedPlaces: savedPlaces,
+          ),
+        );
+      },
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curve = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curve,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.9, end: 1.0).animate(curve),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          "Saved places",
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          "Keep track of spots you want to try.",
-          style: TextStyle(color: Color(0xFF6B6B6B)),
-        ),
-        const SizedBox(height: 16),
-        _SavedCard(
-          title: "Golden Spoon",
-          subtitle: "Thai - 1.9 mi",
-        ),
-        const SizedBox(height: 12),
-        _SavedCard(
-          title: "Blue Harbor",
-          subtitle: "Seafood - 2.4 mi",
-        ),
-      ],
+    return ValueListenableBuilder<List<_NearbyPlace>>(
+      valueListenable: savedPlaces,
+      builder: (context, saved, _) {
+        if (!savedPlaces.isSignedIn) {
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text(
+                "Saved places",
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                "Sign in to save and sync your favorite spots.",
+                style: TextStyle(color: Color(0xFF6B6B6B)),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const LoginPage()),
+                    );
+                  },
+                  child: const Text("Sign in or sign up"),
+                ),
+              ),
+            ],
+          );
+        }
+
+        if (saved.isEmpty) {
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: const [
+              Text(
+                "Saved places",
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              SizedBox(height: 6),
+              Text(
+                "No saved places yet. Tap Save on a place to keep it here.",
+                style: TextStyle(color: Color(0xFF6B6B6B)),
+              ),
+            ],
+          );
+        }
+
+        return ListView.separated(
+          padding: const EdgeInsets.all(20),
+          itemCount: saved.length + 1,
+          separatorBuilder: (_, __) => const SizedBox(height: 12),
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return const Text(
+                "Saved places",
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              );
+            }
+
+            final place = saved[index - 1];
+            return Hero(
+              tag: "place_${place.id}",
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => _showPlaceDetails(context, place),
+                  child: _SavedPlaceCard(place: place),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
 
-class _SavedCard extends StatelessWidget {
-  const _SavedCard({
-    required this.title,
-    required this.subtitle,
-  });
+class _SavedPlaceCard extends StatelessWidget {
+  const _SavedPlaceCard({required this.place});
 
-  final String title;
-  final String subtitle;
+  final _NearbyPlace place;
 
   @override
   Widget build(BuildContext context) {
@@ -1099,23 +1401,43 @@ class _SavedCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: place.photoUrl == null
+                  ? Container(
+                      color: const Color(0xFFF2F2F2),
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.image, color: Color(0xFF9B9B9B)),
+                    )
+                  : Image.network(
+                      place.photoUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        return Container(
+                          color: const Color(0xFFF2F2F2),
+                          alignment: Alignment.center,
+                          child: const Icon(Icons.image, color: Color(0xFF9B9B9B)),
+                        );
+                      },
+                    ),
             ),
-            child: const Icon(Icons.bookmark, color: Color(0xFF5B8CFF)),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(place.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
-                Text(subtitle, style: const TextStyle(color: Color(0xFF6B6B6B))),
+                Text(
+                  place.address.isEmpty ? place.subtitle : place.address,
+                  style: const TextStyle(color: Color(0xFF6B6B6B)),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
           ),
